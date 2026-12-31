@@ -18,10 +18,9 @@ export class WebHookController{
            
             const signature = req.headers['stripe-signature'] as string
 
-            logger.info(`stripe event reach webhook`)
 
-             // Debug which secret is loaded
-            logger.info(`Webhook secret loaded: ${PLATFORM_SECRET?.slice(0,10)}...`)
+            logger.info(`stripe evnt reach webhook`)
+            logger.info(`Webhook secret loaded: ${WEBHOOK_SECRET?.slice(0,10)}`)
           
             let event : Stripe.Event;
             try {
