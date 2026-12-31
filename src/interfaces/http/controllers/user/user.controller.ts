@@ -46,6 +46,7 @@ import { IUpgradeSubscriptionUseCase } from "../../../../application/interfaces/
 import { UploadFile } from "../../../../application/interfaces/usecase/artist-features/edit-profile-usecase.interface"
 import { IDeleteNotificationUseCase } from "../../../../application/interfaces/usecase/notifications/delete-notification-usecase.interface"
 import { IDeleteAllNotificationsUseCase } from "../../../../application/interfaces/usecase/notifications/delete-all-notifications-usecase.interface"
+import { IFetchUserDataUseCase } from "../../../../application/interfaces/usecase/refreshToken/fetchUserData.UseCase.interface"
 export class UserController{
     constructor(
         private readonly _editProfileUserUsecase: IEditProfileUseCase,
@@ -85,7 +86,9 @@ export class UserController{
         private readonly _getPremiumPricesUsecase: IGetPremiumPricesUseCase,
         private readonly _upgradeSubcriptionCheckOutUsecase: IUpgradeSubscriptionUseCase,
         private readonly _deleteNotificationUsecase: IDeleteNotificationUseCase,
-        private readonly _deleteAllNotificationUsecase: IDeleteAllNotificationsUseCase
+        private readonly _deleteAllNotificationUsecase: IDeleteAllNotificationsUseCase,
+
+        private readonly _fetchUserDataUsecase: IFetchUserDataUseCase
     ){}
 
     editProfile = async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -127,6 +130,34 @@ export class UserController{
             return res.status(StatusCode.OK).json({message: MESSAGES.PASSWORD_UPDATED})
         } catch (error) {
             next(error)
+        }
+    }
+
+    // Public catalog responses contain display metadata only, never playback URLs.
+    publicCatalog = async (req: Request, res: Response, next: NextFunction) => {
+        try {
+            const { type } = req.params;
+            const { id, q = "" } = req.query;
+            const page = Number(req.query.page ?? 1);
+            const limit = Number(req.query.limit ?? 12);
+            if ((type !== "songs" && type !== "albums") ||
+                (id !== undefined && (typeof id !== "string" || !/^[a-f0-9]{24}$/i.test(id))) ||
+                typeof q !== "string" || q.length > 100 ||
+                !Number.isInteger(page) || page < 1 || page > 100000 ||
+                !Number.isInteger(limit) || limit < 1 || limit > 24) {
+                return res.status(StatusCode.BAD_REQUEST).json({ message: "Invalid catalog request" });
+            }
+
+            const search = q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const result = type === "songs"
+                ? await this._fetchAllSongsUsecase.execute(page, limit, search, id)
+                : await this._fetchallAlbumsUsecase.execute(page, limit, search, { id });
+            const docs = result.docs.map(({ id, title, artistName, coverImageUrl }) => ({
+                id, title, artistName, coverImageUrl
+            }));
+            return res.json({ docs, totalPages: result.totalPages });
+        } catch (error) {
+            next(error);
         }
     }
 
@@ -697,6 +728,21 @@ export class UserController{
 
             return res.status(StatusCode.OK).json(response)
 
+        } catch (error) {
+            next(error)
+        }
+    }
+
+    fetchUser = async(req:AuthRequest, res: Response, next: NextFunction)=>{
+        try {
+            const userId = req.user?.id
+            if(!userId ){
+                return res.status(StatusCode.UNAUTHORIZED).json(MESSAGES.MISSING_FIELDS);
+            }
+
+            const user = await this._fetchUserDataUsecase.execute(userId)
+
+            return res.status(StatusCode.OK).json({user:user})
         } catch (error) {
             next(error)
         }

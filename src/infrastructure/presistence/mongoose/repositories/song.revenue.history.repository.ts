@@ -3,6 +3,8 @@ import { Types } from "mongoose";
 import { SongRevenueHistory } from "../../../../domain/entities/song.revenue.history";
 import { ISongRevenueHistoryRepository, SongRevenueHistoryLean } from "../../../../domain/repositories/song.revenue.history.repository";
 import { SongRevenueHistoryModel } from "../models/song.revenueHistory.model";
+import { TopSongDTO } from "../../../../application/dto/admin/revenue/revenue-dashboard.dto";
+import { SongModel } from "../models/song.model";
 
 export class SongRevenueHistoryRepository implements ISongRevenueHistoryRepository {
 
@@ -18,31 +20,37 @@ export class SongRevenueHistoryRepository implements ISongRevenueHistoryReposito
     return result[0]?.total || 0;
   }
 
-  async getYearlyRevenue(songId: string, year: number): Promise<{ month: number; total: number }[]> {
+  async getLast12MonthsRevenue(songId: string, startDate: Date,endDate: Date): Promise<{ year: number; month: number; total: number }[]> {
     return SongRevenueHistoryModel.aggregate([
       {
         $match: {
           songId: new Types.ObjectId(songId),
           periodStart: {
-            $gte: new Date(`${year}-01-01`),
-            $lte: new Date(`${year}-12-31`)
+            $gte: startDate,
+            $lte: endDate
           }
         }
       },
       {
         $group: {
-          _id: { $month: "$periodStart" },
+          _id: {
+            year: { $year: "$periodStart" },
+            month: { $month: "$periodStart" }
+          },
           total: { $sum: "$revenueAmount" }
         }
       },
       {
         $project: {
-          month: "$_id",
+          year: "$_id.year",
+          month: "$_id.month",
           total: 1,
           _id: 0
         }
       },
-      { $sort: { month: 1 } }
+      {
+        $sort: { year: 1, month: 1 }
+      }
     ]);
   }
 
@@ -64,4 +72,52 @@ export class SongRevenueHistoryRepository implements ISongRevenueHistoryReposito
       periodEnd: d.periodEnd
     }));
   }
+
+
+    async getTopSongsByRevenue(limit = 5): Promise<TopSongDTO[]> {
+      const result = await SongRevenueHistoryModel.aggregate([
+        {
+          $group: {
+            _id: "$songId",
+            revenue: { $sum: "$revenueAmount" },
+            streams: { $sum: "$playCount" }
+          }
+        },
+
+        { $sort: { revenue: -1 } },
+
+        { $limit: limit },
+
+        {
+          $lookup: {
+            from: SongModel.collection.name,
+            localField: "_id",
+            foreignField: "_id",
+            as: "song"
+          }
+        },
+
+        { $unwind: "$song" },
+
+        {
+          $project: {
+            _id: 0,
+            songId: { $toString: "$_id" },
+            revenue: {
+              $round: [
+                { $divide: ["$revenue", 100] },
+                2
+              ]
+            },
+            streams: 1,
+            title: "$song.title",
+          }
+        }
+      ]);
+
+      return result.map((song, index) => ({
+        ...song,
+        rank: index + 1
+      })) as TopSongDTO[];
+    }
 }
